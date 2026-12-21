@@ -43,30 +43,19 @@ jobs:
           pip install -r requirements.txt
           pip show DrissionPage
 
-      - name: 🎌 安装日文字体与虚拟显示 (Xvfb) 并锁定 Chrome 版本
+      - name: 💾 缓存浏览器用户目录 (CF 回头客信誉)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/xserver-browser-profile
+          key: browser-profile-xmgame
+
+      - name: 🎌 安装日文字体与虚拟显示 (Xvfb)
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk fonts-noto-cjk-extra xvfb
           echo "📝 已安装的日文字体："
           fc-list | grep -i "noto.*cjk" | head -5
-
-          # 🔒 锁定 Chrome 到 154 (最后通过 CF 验证的版本)。
-          # runner 自动升级到 159 后 CF 判定 CI 环境可疑, Turnstile 全部失败 (2026-12-22)。
-          CHROME_VER=$(apt-cache madison google-chrome-stable | awk '/154\./ {print $3; exit}')
-          if [ -z "$CHROME_VER" ]; then
-            # apt 源已无 154 时, 从 Google 官方 deb 归档安装固定版本
-            echo "⬇️ apt 源无 154, 从 Google 归档下载..."
-            wget -q "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_154.0.8037.57-1_amd64.deb" -O /tmp/chrome.deb || true
-            if [ -f /tmp/chrome.deb ] && [ -s /tmp/chrome.deb ]; then
-              sudo apt-get install -y -q /tmp/chrome.deb || sudo dpkg -i /tmp/chrome.deb || sudo apt-get install -y -f
-            else
-              echo "⚠️ 归档下载失败, 回退到 apt 当前版本"
-              sudo apt-get install -y google-chrome-stable
-            fi
-          else
-            sudo apt-get install -y "google-chrome-stable=${CHROME_VER}"
-          fi
-          google-chrome --version
+          google-chrome --version || true
 
       # =========================
       # 🌐 代理网络配置模块
@@ -115,6 +104,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BROWSER_PATH: /usr/bin/google-chrome
           BROWSER_PROXY: http://127.0.0.1:10808
+          BROWSER_USER_DIR: /tmp/xserver-browser-profile
         run: |
           echo "🚀 启动XServer GAME完全自动化登录流程 (多账户版, DrissionPage + Xvfb)..."
           xvfb-run -a -s "-screen 0 1920x1080x24" python main.py
