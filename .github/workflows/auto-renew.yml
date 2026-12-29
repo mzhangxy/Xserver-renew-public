@@ -74,6 +74,14 @@ jobs:
             echo "⚠️ 安装脚本为空，回退直连"
             exit 0
           fi
+
+          # 固定 sing-box 版本: v1.14.12 下 vmess(ws+tls) 出站返回 403,
+          # 同一节点在 v1.13.16 实测可正常出网, 故锁定此版本。
+          SINGBOX_VERSION="${SINGBOX_VERSION:-1.13.16}"
+          sed -i "s|latest_version=\$(curl -sL \"https://api.github.com/repos/SagerNet/sing-box/releases/latest\".*)|latest_version=\"${SINGBOX_VERSION}\"|" setup_proxy.sh || true
+          echo "📌 锁定 sing-box 版本: v${SINGBOX_VERSION}"
+          grep -n "latest_version=\"" setup_proxy.sh | head -3 || true
+
           if ! bash setup_proxy.sh; then
             echo "⚠️ sing-box 启动失败，回退直连"
             exit 0
