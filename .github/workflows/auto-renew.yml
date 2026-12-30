@@ -3,17 +3,19 @@ name: XServer GAME Auto Renew
 on:
   #schedule:
   #  - cron: '09 21 * * *'
-  workflow_dispatch:  # 允许手动触发
+  workflow_dispatch:  # 允许手动触发 (外部 cron 调度)
 
 jobs:
   auto-renew:
-    runs-on: ubuntu-22.04
+    # 必须用 Windows runner: 有真实 GUI 桌面会话, pyautogui 才能发出
+    # 操作系统级真实鼠标点击 (过 Turnstile 的关键), Linux 只有合成点击
+    runs-on: windows-latest
 
     permissions:
       contents: write
       actions: write
 
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: 🔄 检出代码
@@ -29,96 +31,51 @@ jobs:
           path: private
 
       - name: 📂 移动脚本到工作目录
+        shell: bash
         run: mv -f private/main.py main.py
 
-      - name: 🐍 设置 Python 环境并启用 pip 缓存
-        uses: actions/setup-python@v4
+      - name: 🐍 设置 Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: 'pip' # 自动缓存 pip 依赖，提速降本
+          python-version: '3.12'
 
       - name: 📦 安装 Python 依赖
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
           pip install -r requirements.txt
-          python -m camoufox fetch
-          python -c "import camoufox, maxminddb; print('camoufox ok')"
-
-      - name: 🎌 安装日文字体 (Camoufox 自带虚拟显示, 无需 Xvfb)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk fonts-noto-cjk-extra
-          echo "📝 已安装的日文字体："
-          fc-list | grep -i "noto.*cjk" | head -5
+          seleniumbase install chromedriver
 
       # =========================
       # 🌐 代理网络配置模块
       # =========================
+      # Windows 版 sing-box: 解析 NODE_LINK 生成配置并启动 socks5://127.0.0.1:1080,
+      # 失败时写 IS_PROXY=false 由脚本直连
       - name: 🛠️ 启动 sing-box 代理 (失败自动回退直连)
+        continue-on-error: true
+        shell: pwsh
         env:
           NODE_LINK: ${{ secrets.NODE_LINK }}
         run: |
-          set -u
-          echo "PROXY_SERVER=" >> "$GITHUB_ENV"
-
-          if [ -z "${NODE_LINK:-}" ]; then
-            echo "⚠️ 未配置 NODE_LINK，使用 GitHub Actions 直连"
-            exit 0
-          fi
-
-          if ! wget -qO setup_proxy.sh https://main.ssss.nyc.mn/setup_proxy.sh; then
-            echo "⚠️ sing-box 安装脚本下载失败，回退直连"
-            exit 0
-          fi
-          if [ ! -s setup_proxy.sh ]; then
-            echo "⚠️ 安装脚本为空，回退直连"
-            exit 0
-          fi
-
-          # 固定 sing-box 版本: v1.14.12 下 vmess(ws+tls) 出站返回 403,
-          # 同一节点在 v1.13.16 实测可正常出网, 故锁定此版本。
-          SINGBOX_VERSION="${SINGBOX_VERSION:-1.13.16}"
-          sed -i "s|latest_version=\$(curl -sL \"https://api.github.com/repos/SagerNet/sing-box/releases/latest\".*)|latest_version=\"${SINGBOX_VERSION}\"|" setup_proxy.sh || true
-          echo "📌 锁定 sing-box 版本: v${SINGBOX_VERSION}"
-          grep -n "latest_version=\"" setup_proxy.sh | head -3 || true
-
-          if ! bash setup_proxy.sh; then
-            echo "⚠️ sing-box 启动失败，回退直连"
-            exit 0
-          fi
-
-          sleep 5
-
-          if ! python -c "import socket; s=socket.create_connection(('127.0.0.1',1080),timeout=5); s.close()"; then
-            echo "⚠️ SOCKS5 端口未启动，回退直连"
-            exit 0
-          fi
-
-          if ! curl --socks5-hostname 127.0.0.1:1080 --connect-timeout 10 --max-time 30 -sS -L -o /dev/null                https://secure.xserver.ne.jp/xapanel/login/xmgame; then
-            echo "⚠️ 代理无法访问 XServer，回退直连"
-            exit 0
-          fi
-
-          echo "PROXY_SERVER=socks5://127.0.0.1:1080" >> "$GITHUB_ENV"
-          echo "✅ sing-box 代理可用"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File ./setup_proxy.ps1
 
       # =========================
       # 🚀 核心自动化脚本执行
       # =========================
-      # Camoufox 在 headless="virtual" 模式下自动创建并管理虚拟屏幕,
-      # 兼具"有头渲染"的指纹一致性与无需外挂 Xvfb 的便利。
+      # Windows runner 自带日文字体与真实 GPU (WebGL), 无需额外安装
       - name: 🚀 运行 XServer 完全自动化登录
         env:
           XSERVER_ACCOUNTS: ${{ secrets.XSERVER_ACCOUNTS }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          HEADLESS_MODE: virtual
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: |
-          echo "🚀 启动XServer GAME完全自动化登录流程 (多账户版, Camoufox)..."
+          echo "🚀 启动XServer GAME完全自动化登录流程 (多账户版, SeleniumBase UC)..."
           python main.py
 
       - name: 📝 提交README.md到仓库
         if: always()
+        shell: bash
         run: |
           git config --local user.email "actions@github.com"
           git config --local user.name "GitHub Actions"
@@ -133,9 +90,19 @@ jobs:
           name: xserver-auto-login-results-${{ github.run_number }}
           path: |
             *.png
+          if-no-files-found: ignore
           retention-days: 1
 
+      - name: 🧽 清理进程和临时文件
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process sing-box,chromedriver,chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Remove-Item -Force -ErrorAction SilentlyContinue sing-box.exe, sing-box-config.json, sing-box.log, sing-box.err, *.zip, setup_proxy.ps1
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue sing-box-*-windows-amd64
+
       - name: 🧹 清理旧的工作流运行记录
+        if: always()
         uses: MajorScruffy/delete-old-workflow-runs@v0.3.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
